@@ -42,7 +42,7 @@ def test_picker_and_masked_key_save_or_cancel(save, isolated_configuration):
             if save:
                 assert os.environ["TYPESAFE_API_KEY"] == entry.value
                 assert saved.read_text() == original + f"TYPESAFE_API_KEY={entry.value}\n"
-                assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+                assert os.name == "nt" or stat.S_IMODE(saved.stat().st_mode) == 0o600  # Windows has no POSIX modes
             else:
                 assert "TYPESAFE_API_KEY" not in os.environ
                 assert saved.read_text() == original
@@ -80,7 +80,7 @@ def test_data_credential_gate_takes_a_key_or_a_wallet(monkeypatch, isolated_conf
             resumed.assert_called_once()
             assert os.environ[env_var] == "fixture-secret-value"
             assert isolated_configuration.read_text() == f"{env_var}=fixture-secret-value\n"
-            assert stat.S_IMODE(isolated_configuration.stat().st_mode) == 0o600
+            assert os.name == "nt" or stat.S_IMODE(isolated_configuration.stat().st_mode) == 0o600  # Windows has no POSIX modes
             assert home.demand_run_keys(app, resumed) is True
 
     asyncio.run(scenario())

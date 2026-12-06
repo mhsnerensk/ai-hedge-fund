@@ -238,6 +238,7 @@ def test_a_daily_fund_is_run_unattended_too_catching_up_after_each_midnight(tmp_
     assert loop.events == [] and Ledger(directory).sessions() == ["2024-06-03", "2024-06-04", "2024-06-05", "2024-06-06"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="SIGTERM on Windows is TerminateProcess: it would kill the test run")
 def test_serve_holds_a_pid_file_and_stops_on_sigterm(tmp_path, monkeypatch):
     directory = deploy("bars", _spec(), ["AAPL"], root=tmp_path)
     assert not is_running(directory) and not stop_runner(directory)
@@ -261,3 +262,12 @@ def test_serve_holds_a_pid_file_and_stops_on_sigterm(tmp_path, monkeypatch):
     (directory / PID_FILE).write_text(str(os.getpid()))
     with pytest.raises(RuntimeError, match="already running"):
         serve(directory, _tape(_at(DAY, "12:59:00")))
+
+
+def test_is_running_probes_a_pid_without_signalling_it(tmp_path):
+    # On Windows os.kill(pid, 0) is TerminateProcess; the probe must not be.
+    directory = deploy("probe", _spec(), ["AAPL"], root=tmp_path)
+    (directory / PID_FILE).write_text("999999999")
+    assert not is_running(directory)
+    (directory / PID_FILE).write_text(str(os.getpid()))
+    assert is_running(directory)  # and this test process is still alive to say so

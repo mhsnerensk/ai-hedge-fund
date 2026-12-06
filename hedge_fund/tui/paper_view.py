@@ -240,7 +240,7 @@ def live_rows(
     today = today or datetime.now(NEW_YORK).date().isoformat()
     stale = newest.date().isoformat() < today
     tone = MUTED if stale else GREEN if change >= 0 else RED
-    when = newest.strftime("%b %-d %H:%M") if stale else newest.strftime("%H:%M")
+    when = f"{newest:%b} {newest.day} {newest:%H:%M}" if stale else newest.strftime("%H:%M")
     return [("Live", Text.assemble(
         (f"${value:,.0f}", MUTED if stale else TEXT),
         (f"   {change:+.2%}", tone),

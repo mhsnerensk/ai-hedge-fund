@@ -219,6 +219,31 @@ def is_running(directory: str | Path) -> bool:
     pid = _read_pid(directory)
     if pid is None:
         return False
+    return _pid_alive(pid)
+
+
+def _pid_alive(pid: int) -> bool:
+    """Is *pid* a live process? Never signals it.
+
+    POSIX: signal 0 is a pure existence probe. Windows has no such probe —
+    os.kill(pid, 0) there calls TerminateProcess and would kill whatever
+    process now holds a stale pid — so ask the kernel for the exit code.
+    """
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information, still_active, access_denied = 0x1000, 259, 5
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == access_denied  # exists, but not ours to inspect
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
