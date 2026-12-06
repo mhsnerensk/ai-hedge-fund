@@ -47,6 +47,11 @@ Usage::
         Yahoo Finance by default (free, no key); --data fd for Financial
         Datasets. --analysts, --date, --lang tr|en, --json.
 
+    aihf web
+        The same analysis in the browser, with a price chart: serves
+        http://127.0.0.1:8000 on this computer. --host 0.0.0.0 makes it
+        reachable from other devices; set AIHF_WEB_PASSWORD first.
+
     aihf paper scorecard alpha
         Grade every analyst (hit rate, slugging, IC) and every strategy
         (P&L between executions) on the fund's ledger. JSON on stdout.
@@ -119,6 +124,8 @@ def main() -> None:
             _backtest(args, parser, console)
         elif args.command == "analyze":
             _analyze(args, parser, console)
+        elif args.command == "web":
+            _web(args, console)
         else:
             _paper(args, parser, console)
     except (FundHalted, NothingDue, LedgerError) as exc:
@@ -172,6 +179,15 @@ def _parser() -> argparse.ArgumentParser:
                          help="data source: yfinance (free, no key; default) or fd (Financial Datasets)")
     analyze.add_argument("--lang", choices=("tr", "en"), default="tr", help="report language (default: tr)")
     analyze.add_argument("--json", action="store_true", help="print the full analysis as JSON on stdout")
+
+    web = commands.add_parser(
+        "web", help="the analysis in your browser, with a price chart",
+        description="Serve the single-ticker analysis as a web page. Binds to this "
+        "computer only unless --host says otherwise; set AIHF_WEB_PASSWORD before "
+        "exposing it, since every LLM analysis spends your API credit.",
+    )
+    web.add_argument("--host", default="127.0.0.1", help="address to bind (default: 127.0.0.1, this computer only)")
+    web.add_argument("--port", type=int, default=8000, help="port (default: 8000)")
 
     paper = commands.add_parser("paper", help="deploy and advance a paper fund")
     actions = paper.add_subparsers(dest="action", required=True)
@@ -316,6 +332,29 @@ def _analyze(args, parser: argparse.ArgumentParser, console: Console) -> None:
         print(json.dumps(result.to_dict(), indent=2, default=str))
     else:
         print_analysis(result, args.lang)
+
+
+# ---------------------------------------------------------------------------
+# web
+# ---------------------------------------------------------------------------
+
+def _web(args, console: Console) -> None:
+    try:
+        import uvicorn
+
+        from hedge_fund.web import create_app
+        from hedge_fund.web.app import PASSWORD_ENV
+    except ImportError as exc:
+        console.print(f"[red]The web interface needs extra packages: pip install fastapi uvicorn yfinance ({exc})[/]")
+        sys.exit(1)
+    local = args.host in ("127.0.0.1", "localhost", "::1")
+    if not local and not os.environ.get(PASSWORD_ENV):
+        console.print(f"[red]Refusing to listen on {args.host} without a password: anyone who reaches it "
+                      f"could spend your API credit. Set {PASSWORD_ENV} first.[/]")
+        sys.exit(1)
+    shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    console.print(f"[bold green]Open http://{shown}:{args.port}[/]  (Ctrl+C to stop)")
+    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
 
 
 # ---------------------------------------------------------------------------

@@ -168,3 +168,66 @@ def test_screener_is_not_offered(client):
 ])
 def test_period_for_falls_back_to_the_calendar_quarter(announced, expected):
     assert _period_for(announced, []) == expected
+
+
+class RacyTicker(FakeTicker):
+    """Answers `info` empty when asked again while a request is in flight — what Yahoo did."""
+
+    def __init__(self):
+        super().__init__()
+        self._full_info = self.info
+        self.in_flight = 0
+        self.requests = 0
+
+    @property
+    def info(self):
+        if not hasattr(self, "_full_info"):  # during FakeTicker.__init__
+            return self.__dict__.get("_info_seed", {})
+        import time
+        self.requests += 1
+        self.in_flight += 1
+        try:
+            time.sleep(0.02)
+            return {} if self.in_flight > 1 else self._full_info
+        finally:
+            self.in_flight -= 1
+
+    @info.setter
+    def info(self, value):
+        self.__dict__["_info_seed"] = value
+
+
+def test_concurrent_analysts_all_see_the_same_company_facts():
+    from concurrent.futures import ThreadPoolExecutor
+    client = YFinanceClient()
+    racy = RacyTicker()
+    client._tickers["TEST"] = racy
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        facts = list(pool.map(lambda _: client.get_company_facts("TEST"), range(8)))
+    assert all(f is not None and f.sector == "Technology" for f in facts)
+    assert racy.requests == 1  # fetched once, shared
+
+
+def test_snapshots_built_concurrently_are_identical(client):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        hashes = set(pool.map(lambda _: build_snapshot("TEST", "2025-12-31", client).content_hash, range(6)))
+    assert len(hashes) == 1
+
+
+def test_an_empty_info_answer_is_retried_once():
+    client = YFinanceClient()
+    ticker = FakeTicker()
+    answers = iter([{}, ticker.info])
+
+    class Flaky(FakeTicker):
+        @property
+        def info(self):
+            return next(answers)
+
+        @info.setter
+        def info(self, value):
+            pass
+
+    client._tickers["TEST"] = Flaky()
+    assert client.get_company_facts("TEST").name == "Test Corp"

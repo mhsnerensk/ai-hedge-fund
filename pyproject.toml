@@ -37,10 +37,14 @@ textual = "^8.2.8"
 x402 = {version = "^2.26", extras = ["evm", "requests"], optional = true}
 # Free, keyless Yahoo Finance data for `aihf analyze`: `pip install aihf[yfinance]`.
 yfinance = {version = ">=0.2.50", optional = true}
+# `aihf web`: pip install aihf[web]
+fastapi = {version = ">=0.115", optional = true}
+uvicorn = {version = ">=0.32", optional = true}
 
 [tool.poetry.extras]
 x402 = ["x402"]
 yfinance = ["yfinance"]
+web = ["fastapi", "uvicorn", "yfinance"]
 
 [tool.poetry.scripts]
 aihf = "hedge_fund.run:main"

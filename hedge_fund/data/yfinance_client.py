@@ -17,7 +17,9 @@ Requires the optional dependency: ``pip install yfinance`` (or the
 
 from __future__ import annotations
 
+import functools
 import math
+import threading
 from datetime import date as _date
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -84,10 +86,28 @@ def _day(ts: Any) -> str:
     return str(ts)[:10]
 
 
+def _locked(method):
+    """Run *method* under the client's lock.
+
+    Analysts call one client from several threads at once (aihf analyze runs
+    them side by side). yfinance is not safe for that: concurrent requests
+    for the same ticker can come back empty, so one analyst would see a
+    company without its sector while another saw it whole — a different
+    prompt, a needless paid LLM call, and a worse view. Serialized, each
+    piece of data is fetched once and every analyst reads the same copy.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class YFinanceClient:
-    """DataClient over yfinance. Holds per-ticker data in memory for one run."""
+    """DataClient over yfinance. Holds per-ticker data in memory for one run. Thread-safe."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._tickers: dict[str, Any] = {}
         self._metrics: dict[str, list[FinancialMetrics]] = {}
         self._history: dict[str, Any] = {}
@@ -108,6 +128,7 @@ class YFinanceClient:
     # Prices
     # ------------------------------------------------------------------
 
+    @_locked
     def get_prices(self, ticker: str, start_date: str, end_date: str, **kwargs) -> list[Price]:
         """Daily split- and dividend-adjusted OHLCV bars, inclusive of both ends."""
         interval = kwargs.get("interval", "day")
@@ -133,6 +154,7 @@ class YFinanceClient:
             ))
         return bars
 
+    @_locked
     def get_snapshot(self, ticker: str) -> PriceSnapshot | None:
         try:
             fast = self._ticker(ticker).fast_info
@@ -155,6 +177,7 @@ class YFinanceClient:
     # Fundamentals
     # ------------------------------------------------------------------
 
+    @_locked
     def get_financial_metrics(
         self, ticker: str, end_date: str, period: str = "ttm", limit: int = 10,
     ) -> list[FinancialMetrics]:
@@ -171,6 +194,7 @@ class YFinanceClient:
         rows = [m for m in self._metrics[ticker] if (m.filing_date or m.report_period) <= cutoff]
         return rows[:limit]
 
+    @_locked
     def get_company_facts(self, ticker: str) -> CompanyFacts | None:
         info = self._ticker_info(ticker)
         if not info or not (info.get("longName") or info.get("shortName")):
@@ -185,6 +209,7 @@ class YFinanceClient:
             location=location or None,
         )
 
+    @_locked
     def get_market_cap(self, ticker: str, end_date: str) -> float | None:
         if end_date[:10] >= (_date.today() - timedelta(days=3)).isoformat():
             cap = _num(self._ticker_info(ticker).get("marketCap"))
@@ -197,6 +222,7 @@ class YFinanceClient:
     # Earnings
     # ------------------------------------------------------------------
 
+    @_locked
     def get_earnings(self, ticker: str) -> Earnings | None:
         history = self.get_earnings_history(ticker, limit=1)
         if not history:
@@ -205,6 +231,7 @@ class YFinanceClient:
         return Earnings(ticker=ticker, report_period=latest.report_period,
                         fiscal_period=latest.fiscal_period, quarterly=latest.quarterly)
 
+    @_locked
     def get_earnings_history(self, ticker: str, limit: int = 12) -> list[EarningsRecord]:
         """Reported quarters, newest first, as announcement (8-K-like) records."""
         frame = self._earnings_dates(ticker)
@@ -240,6 +267,7 @@ class YFinanceClient:
     # News & insiders
     # ------------------------------------------------------------------
 
+    @_locked
     def get_news(self, ticker: str, end_date: str, start_date: str | None = None, limit: int = 1000) -> list[CompanyNews]:
         try:
             items = self._ticker(ticker).news or []
@@ -264,6 +292,7 @@ class YFinanceClient:
             ))
         return out[:limit]
 
+    @_locked
     def get_insider_trades(self, ticker: str, end_date: str, start_date: str | None = None, limit: int = 1000) -> list[InsiderTrade]:
         try:
             frame = self._ticker(ticker).insider_transactions
@@ -317,10 +346,15 @@ class YFinanceClient:
 
     def _ticker_info(self, ticker: str) -> dict:
         if ticker not in self._info:
-            try:
-                self._info[ticker] = self._ticker(ticker).info or {}
-            except Exception as exc:
-                raise YFinanceClientError(f"company info for {ticker}: {exc}") from exc
+            info: dict = {}
+            for _ in range(2):  # Yahoo sometimes answers an info request empty; one retry
+                try:
+                    info = self._ticker(ticker).info or {}
+                except Exception as exc:
+                    raise YFinanceClientError(f"company info for {ticker}: {exc}") from exc
+                if info.get("longName") or info.get("shortName") or info.get("sector"):
+                    break
+            self._info[ticker] = info
         return self._info[ticker]
 
     def _earnings_dates(self, ticker: str):

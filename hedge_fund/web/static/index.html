@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hisse Analizi</title>
+<meta name="description" content="Bir ABD hissesi için teknik ve temel analize dayalı al-sat önerisi">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --surface-2: #f1f3f6; --border: #e3e6eb;
+    --text: #141821; --muted: #5d6675; --faint: #8a93a3;
+    --accent: #2563eb; --accent-text: #ffffff;
+    --pos: #12805c; --pos-bg: #e3f4ec; --neg: #c4314b; --neg-bg: #fbe7ea; --neu: #9a6b00; --neu-bg: #fbf1d9;
+    --sma50: #2563eb; --sma200: #d97706;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0e1116; --surface: #161a21; --surface-2: #1d222b; --border: #2a303b;
+      --text: #e8ebf0; --muted: #a3acba; --faint: #737d8c;
+      --accent: #4c8dff; --accent-text: #0b0e13;
+      --pos: #3ccf8e; --pos-bg: #12301f; --neg: #ff6b81; --neg-bg: #3a1820; --neu: #f0b43c; --neu-bg: #33280f;
+      --sma50: #4c8dff; --sma200: #f59e0b;
+      --shadow: none;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1116; --surface: #161a21; --surface-2: #1d222b; --border: #2a303b;
+    --text: #e8ebf0; --muted: #a3acba; --faint: #737d8c;
+    --accent: #4c8dff; --accent-text: #0b0e13;
+    --pos: #3ccf8e; --pos-bg: #12301f; --neg: #ff6b81; --neg-bg: #3a1820; --neu: #f0b43c; --neu-bg: #33280f;
+    --sma50: #4c8dff; --sma200: #f59e0b;
+    --shadow: none;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 16px; }
+  form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  input[type=text] { flex: 1 1 180px; min-width: 0; font: inherit; font-size: 17px; font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 8px; border: 0; background: var(--accent); color: var(--accent-text); cursor: pointer; }
+  button:disabled { opacity: .55; cursor: progress; }
+  label.toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; cursor: pointer; user-select: none; }
+  label.toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .recent { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .chip:hover { color: var(--text); }
+  .status { margin-top: 16px; color: var(--muted); display: none; align-items: center; gap: 10px; }
+  .status.show { display: flex; }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .error { margin-top: 16px; padding: 12px 14px; border-radius: 8px; background: var(--neg-bg); color: var(--neg); display: none; }
+  .error.show { display: block; }
+  #result { display: none; margin-top: 16px; }
+  #result.show { display: grid; gap: 16px; }
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 20px; align-items: center; }
+  .hero .ticker { font-size: 13px; color: var(--muted); }
+  .hero .ticker b { color: var(--text); font-size: 15px; }
+  .rec { font-size: 34px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; margin: 4px 0 2px; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); } .neu { color: var(--neu); }
+  .gauge { position: relative; height: 10px; border-radius: 999px; margin: 26px 0 8px;
+    background: linear-gradient(90deg, var(--neg) 0%, var(--neg-bg) 35%, var(--surface-2) 50%, var(--pos-bg) 65%, var(--pos) 100%); }
+  .gauge .tick { position: absolute; top: -4px; width: 2px; height: 18px; background: var(--faint); opacity: .5; }
+  .gauge .mark { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 18px; height: 18px; border-radius: 50%;
+    background: var(--text); border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--border); }
+  .gauge .mini { position: absolute; top: -22px; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .gauge .mini::after { content: ""; display: block; width: 1px; height: 8px; background: var(--faint); margin: 1px auto 0; }
+  .scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); }
+  .scores { display: flex; gap: 18px; margin-top: 10px; font-size: 14px; color: var(--muted); flex-wrap: wrap; }
+  .scores b { font-variant-numeric: tabular-nums; }
+  .warn { padding: 10px 12px; border-radius: 8px; background: var(--neu-bg); color: var(--neu); font-size: 14px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 650; }
+  #chart { height: 340px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td { padding: 7px 0; border-bottom: 1px solid var(--border); }
+  tr:last-child td { border-bottom: 0; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .bar { position: relative; height: 6px; background: var(--surface-2); border-radius: 999px; margin-top: 5px; }
+  .bar span { position: absolute; top: 0; bottom: 0; border-radius: 999px; }
+  .bar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--faint); }
+  .comp { margin-bottom: 10px; }
+  .comp .row { display: flex; justify-content: space-between; font-size: 14px; }
+  .comp .row b { font-variant-numeric: tabular-nums; }
+  .analysts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .analyst { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--surface); }
+  .analyst .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .analyst .name { font-weight: 650; }
+  .pill { font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+  .pill.pos { background: var(--pos-bg); } .pill.neg { background: var(--neg-bg); } .pill.neu { background: var(--neu-bg); }
+  .pill.none { background: var(--surface-2); color: var(--faint); }
+  .analyst p { margin: 0; color: var(--muted); font-size: 14px; }
+  .analyst.muted { opacity: .75; }
+  .skipped { font-size: 13px; color: var(--faint); }
+  .disclaimer { font-size: 12px; color: var(--faint); text-align: center; }
+  @media (max-width: 760px) {
+    .hero, .grid2 { grid-template-columns: 1fr; }
+    .rec { font-size: 28px; }
+    #chart { height: 260px; }
+    .analysts { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Hisse Analizi</h1>
+    <span class="sub">ABD borsası · teknik + temel</span>
+  </header>
+
+  <div class="card">
+    <form id="form" autocomplete="off">
+      <input id="ticker" type="text" placeholder="Hisse kodu, ör. AAPL" maxlength="10" aria-label="Hisse kodu" autofocus>
+      <button id="go" type="submit">Analiz et</button>
+      <label class="toggle" title="Buffett, Munger, Graham, Lynch ve Druckenmiller ajanları. Her yeni analiz API kredisi harcar (~0,15–0,40 $); aynı hisse yeni bilanço gelene kadar ücretsizdir.">
+        <input id="llm" type="checkbox" checked> Yatırımcı ajanları (ücretli)
+      </label>
+    </form>
+    <div id="recent" class="recent"></div>
+    <div id="status" class="status"><div class="spinner"></div><span id="statusText">Analiz ediliyor…</span></div>
+    <div id="error" class="error"></div>
+  </div>
+
+  <div id="result">
+    <div class="card hero">
+      <div>
+        <div class="ticker"><b id="rTicker"></b> <span id="rCompany"></span> · <span id="rDate"></span></div>
+        <div id="rRec" class="rec"></div>
+        <div class="sub">Öneri</div>
+      </div>
+      <div>
+        <div class="gauge" id="gauge">
+          <div class="tick" style="left:15%"></div><div class="tick" style="left:40%"></div>
+          <div class="tick" style="left:60%"></div><div class="tick" style="left:85%"></div>
+        </div>
+        <div class="scale"><span>GÜÇLÜ SAT</span><span>SAT</span><span>TUT</span><span>AL</span><span>GÜÇLÜ AL</span></div>
+        <div class="scores">
+          <span>Toplam <b id="sTotal"></b></span><span>Teknik <b id="sTech"></b></span><span>Temel <b id="sFund"></b></span>
+        </div>
+      </div>
+    </div>
+    <div id="conflict" class="warn" hidden></div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Fiyat · son 1 yıl</h2>
+        <div id="chart"></div>
+        <div class="legend"><span><i style="background:var(--sma50)"></i>SMA 50</span><span><i style="background:var(--sma200)"></i>SMA 200</span></div>
+      </div>
+      <div class="card">
+        <h2>Fiyat seviyeleri</h2>
+        <table id="levels"></table>
+      </div>
+    </div>
+
+    <div class="card" id="techCard">
+      <h2>Teknik göstergeler</h2>
+      <div id="components" class="analysts" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 24px"></div>
+    </div>
+
+    <div>
+      <h2 style="margin-left:2px">Analistler</h2>
+      <div id="analysts" class="analysts"></div>
+    </div>
+    <div id="skipped" class="skipped"></div>
+    <div id="disclaimer" class="disclaimer"></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const tone = (v) => v == null ? "neu" : v >= 0.2 ? "pos" : v <= -0.2 ? "neg" : "neu";
+  const callTone = { bullish: "pos", bearish: "neg", neutral: "neu" };
+  const recTone = { STRONG_BUY: "pos", BUY: "pos", HOLD: "neu", SELL: "neg", STRONG_SELL: "neg" };
+  const fmt = (v) => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(2);
+  const pos = (v) => ((Math.max(-1, Math.min(1, v)) + 1) / 2 * 100) + "%";
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  // Recent tickers: a per-browser convenience; the page works without storage.
+  const RECENT_KEY = "aihf.recent";
+  const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
+  const saveRecent = (t) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify([t, ...readRecent().filter(x => x !== t)].slice(0, 8))); } catch {} };
+  function drawRecent() {
+    const box = $("recent"); box.replaceChildren();
+    readRecent().forEach(t => { const c = el("span", "chip", t); c.onclick = () => { $("ticker").value = t; run(); }; box.append(c); });
+  }
+
+  let chart = null;
+  function drawChart(data) {
+    const box = $("chart"); box.replaceChildren();
+    if (!window.LightweightCharts || !data.candles.length) { box.append(el("div", "sub", "Grafik yüklenemedi.")); return; }
+    const css = getComputedStyle(document.documentElement);
+    const v = (n) => css.getPropertyValue(n).trim();
+    chart = LightweightCharts.createChart(box, {
+      autoSize: true,
+      layout: { background: { color: "transparent" }, textColor: v("--muted"), fontFamily: "system-ui, sans-serif" },
+      grid: { vertLines: { color: v("--border") }, horzLines: { color: v("--border") } },
+      rightPriceScale: { borderColor: v("--border") }, timeScale: { borderColor: v("--border") },
+      crosshair: { mode: 1 },
+    });
+    const candles = chart.addCandlestickSeries({ upColor: v("--pos"), downColor: v("--neg"), borderVisible: false, wickUpColor: v("--pos"), wickDownColor: v("--neg") });
+    candles.setData(data.candles);
+    chart.addLineSeries({ color: v("--sma50"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false }).setData(data.sma50);
+    chart.addLineSeries({ color: v("--sma200"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false }).setData(data.sma200);
+    chart.timeScale().fitContent();
+  }
+
+  function render(d) {
+    $("rTicker").textContent = d.ticker;
+    $("rCompany").textContent = d.company || "";
+    $("rDate").textContent = d.date;
+    const rec = $("rRec"); rec.textContent = d.recommendation_label; rec.className = "rec " + (recTone[d.recommendation] || "neu");
+    $("sTotal").textContent = fmt(d.score); $("sTech").textContent = fmt(d.technical_score); $("sFund").textContent = fmt(d.fundamental_score);
+
+    const gauge = $("gauge"); gauge.querySelectorAll(".mark,.mini").forEach(n => n.remove());
+    if (d.technical_score != null) { const m = el("div", "mini", "Teknik"); m.style.left = pos(d.technical_score); gauge.append(m); }
+    if (d.fundamental_score != null) { const m = el("div", "mini", "Temel"); m.style.left = pos(d.fundamental_score); m.style.top = "18px"; gauge.append(m); }
+    if (d.score != null) { const m = el("div", "mark"); m.style.left = pos(d.score); gauge.append(m); }
+
+    $("conflict").hidden = !d.conflicting; $("conflict").textContent = d.conflict_message ? "⚠ " + d.conflict_message : "";
+
+    drawChart(d.chart);
+
+    const levels = $("levels"); levels.replaceChildren();
+    const comps = $("components"); comps.replaceChildren();
+    $("techCard").hidden = !d.technical;
+    if (d.technical) {
+      d.technical.levels.forEach(l => { const tr = el("tr"); tr.append(el("td", null, l.label), el("td", "num", l.value.toFixed(2))); levels.append(tr); });
+      d.technical.components.forEach(c => {
+        const box = el("div", "comp"); const row = el("div", "row");
+        const val = el("b", tone(c.score), fmt(c.score)); row.append(el("span", null, c.label), val);
+        const bar = el("div", "bar"); const fill = el("span");
+        const s = Math.max(-1, Math.min(1, c.score || 0));
+        fill.style.left = s >= 0 ? "50%" : (50 + s * 50) + "%"; fill.style.width = Math.abs(s) * 50 + "%";
+        fill.style.background = `var(--${tone(c.score) === "neu" ? "faint" : tone(c.score)})`;
+        bar.append(fill); box.append(row, bar); comps.append(box);
+      });
+    } else {
+      levels.append(Object.assign(el("tr"), { innerHTML: "" })); levels.firstChild.append(el("td", "sub", "Teknik veri yok."));
+    }
+
+    const list = $("analysts"); list.replaceChildren();
+    d.analysts.forEach(a => {
+      const card = el("div", "analyst" + (a.has_view ? "" : " muted"));
+      const top = el("div", "top"); top.append(el("span", "name", a.label));
+      const pillText = a.call_label + (a.confidence != null ? " · %" + Math.round(a.confidence) : "") + (a.score != null ? "  " + fmt(a.score) : "");
+      top.append(el("span", "pill " + (a.has_view ? callTone[a.call] : "none"), pillText));
+      card.append(top, el("p", null, a.reasoning));
+      list.append(card);
+    });
+
+    const skipped = $("skipped"); skipped.replaceChildren();
+    if (d.skipped.length) skipped.textContent = "Çalışmayan analistler: " + d.skipped.map(s => `${s.label} (${s.reason})`).join(" · ");
+    $("disclaimer").textContent = d.disclaimer;
+    $("result").classList.add("show");
+  }
+
+  let timer = null;
+  async function run() {
+    const ticker = $("ticker").value.trim().toUpperCase();
+    if (!ticker) return;
+    const llm = $("llm").checked;
+    $("error").classList.remove("show"); $("go").disabled = true;
+    const started = Date.now();
+    const label = llm ? "Ajanlar düşünüyor… yeni bir hisse 20–40 sn sürebilir" : "Teknik analiz yapılıyor…";
+    $("status").classList.add("show"); $("statusText").textContent = label;
+    timer = setInterval(() => { $("statusText").textContent = `${label} (${Math.round((Date.now() - started) / 1000)} sn)`; }, 1000);
+    try {
+      const res = await fetch(`/api/analyze?ticker=${encodeURIComponent(ticker)}&llm=${llm}&lang=tr`);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || `Sunucu hatası (${res.status})`);
+      saveRecent(ticker); drawRecent(); render(body);
+      history.replaceState(null, "", `?t=${encodeURIComponent(ticker)}`);
+    } catch (e) {
+      $("error").textContent = e.message || String(e); $("error").classList.add("show");
+    } finally {
+      clearInterval(timer); $("status").classList.remove("show"); $("go").disabled = false;
+    }
+  }
+
+  $("form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
+  drawRecent();
+  const initial = new URLSearchParams(location.search).get("t");
+  if (initial) { $("ticker").value = initial; run(); }
+})();
+</script>
+</body>
+</html>
