@@ -40,6 +40,13 @@ Usage::
 
     aihf paper status alpha | list | halt alpha --reason "..." | resume alpha
 
+    aihf analyze AAPL
+        One stock, every analyst: the technical model, the earnings-surprise
+        model and (with an LLM key) the investor personas, blended into a
+        BUY / HOLD / SELL call as of the latest completed session. Data from
+        Yahoo Finance by default (free, no key); --data fd for Financial
+        Datasets. --analysts, --date, --lang tr|en, --json.
+
     aihf paper scorecard alpha
         Grade every analyst (hit rate, slugging, IC) and every strategy
         (P&L between executions) on the fund's ledger. JSON on stdout.
@@ -82,6 +89,7 @@ from hedge_fund.paper import (
 from hedge_fund.paths import ensure_mandates_dir, PAPER_DIR
 from hedge_fund.pipeline import FundHalted, SessionRecord
 from hedge_fund.scorecard import score
+from hedge_fund.signals import ALPHA_MODEL_REGISTRY
 from hedge_fund.tui.keys import apply_credentials
 from hedge_fund.tui.report import cost_line
 from hedge_fund.tui.scorecard_view import analyst_table, strategy_table
@@ -109,6 +117,8 @@ def main() -> None:
     try:
         if args.command == "backtest":
             _backtest(args, parser, console)
+        elif args.command == "analyze":
+            _analyze(args, parser, console)
         else:
             _paper(args, parser, console)
     except (FundHalted, NothingDue, LedgerError) as exc:
@@ -146,6 +156,22 @@ def _parser() -> argparse.ArgumentParser:
     backtest.add_argument("--start", help=f"first session YYYY-MM-DD (default: {BACKTEST_DAYS} days before --end)")
     backtest.add_argument("--end", help="last session YYYY-MM-DD (default: the latest completed session)")
     backtest.add_argument("--out", help="also write the result JSON to this file")
+
+    analyze = commands.add_parser(
+        "analyze", help="one stock, every analyst: a BUY / HOLD / SELL call",
+        description="Run the technical, earnings and investor-persona analysts on one "
+        "ticker and blend their views into a recommendation. Educational use only — "
+        "not investment advice.",
+    )
+    analyze.add_argument("ticker", help="US ticker, e.g. AAPL")
+    analyze.add_argument("--date", help="as-of session YYYY-MM-DD (default: the latest completed session)")
+    analyze.add_argument("--analysts", help="comma separated (default: technical, pead and every LLM persona); "
+                                            "available: " + ", ".join(sorted(ALPHA_MODEL_REGISTRY)))
+    analyze.add_argument("--no-llm", action="store_true", help="quant analysts only (technical, pead): no LLM key needed")
+    analyze.add_argument("--data", choices=("yfinance", "fd"), default="yfinance",
+                         help="data source: yfinance (free, no key; default) or fd (Financial Datasets)")
+    analyze.add_argument("--lang", choices=("tr", "en"), default="tr", help="report language (default: tr)")
+    analyze.add_argument("--json", action="store_true", help="print the full analysis as JSON on stdout")
 
     paper = commands.add_parser("paper", help="deploy and advance a paper fund")
     actions = paper.add_subparsers(dest="action", required=True)
@@ -252,6 +278,44 @@ def _backtest(args, parser: argparse.ArgumentParser, console: Console) -> None:
     console.print(analyst_table(card))
     console.print(strategy_table(card))
     console.print(f"[dim]saved to {saved}[/]")
+
+
+# ---------------------------------------------------------------------------
+# analyze
+# ---------------------------------------------------------------------------
+
+def _analyze(args, parser: argparse.ArgumentParser, console: Console) -> None:
+    import json
+
+    from hedge_fund.analyze import analyze, build_analysts, DEFAULT_QUANT
+    from hedge_fund.analyze_view import print_analysis
+
+    ticker = args.ticker.strip().upper()
+    if args.analysts:
+        names = [n.strip().lower() for n in args.analysts.split(",") if n.strip()]
+    elif args.no_llm:
+        names = list(DEFAULT_QUANT)
+    else:
+        names = list(ALPHA_MODEL_REGISTRY)
+    try:
+        analysts, skipped = build_analysts(names, args.model, language=args.lang)
+    except ValueError as exc:
+        parser.error(str(exc))
+    date = args.date or completed_through()
+
+    if args.data == "fd":
+        client = FDClient()
+    else:
+        from hedge_fund.data.yfinance_client import YFinanceClient
+        client = YFinanceClient()
+    with client:
+        with console.status(f"[cyan]{ticker}: {len(analysts)} analysts as of {date}…", spinner="dots"):
+            result = analyze(ticker, date, client, analysts, skipped)
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2, default=str))
+    else:
+        print_analysis(result, args.lang)
 
 
 # ---------------------------------------------------------------------------

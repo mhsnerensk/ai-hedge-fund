@@ -257,3 +257,34 @@ def test_blind_render_is_opt_in():
     snap = build_snapshot("TEST", "2025-01-15", MockDataClient(metrics=_history()))
     assert snap.render() == snap.render(blind=False)
     assert "Company: TEST" in snap.render()
+
+
+def test_cagr_measures_the_span_from_dates_when_rows_are_fiscal_years():
+    # Two TTM quarters then fiscal years (what YFinanceClient returns): the
+    # span is 3 years by date, not (rows - 1) quarters.
+    periods = ["2025-06-30", "2025-03-31", "2024-12-31", "2023-12-31", "2022-06-30"]
+    metrics = [_metric(p) for p in periods]
+    metrics[0].book_value_per_share = 20.0
+    metrics[-1].book_value_per_share = 10.0
+    snap = build_snapshot("TEST", "2025-08-01", MockDataClient(metrics=metrics))
+    assert snap.bvps_cagr == pytest.approx(2 ** (1 / 3) - 1, abs=1e-4)
+
+
+def test_percent_rendering_writes_ratios_as_percentages_and_keeps_multiples():
+    metrics = _history()
+    metrics[0].gross_margin = 0.4912
+    metrics[0].revenue_growth = 0.15
+    metrics[0].price_to_earnings_ratio = 36.61
+    snap = build_snapshot("TEST", "2025-08-01", MockDataClient(metrics=metrics))
+    text = snap.render(percent=True)
+    assert "ROE avg: 20.0%  |  Net margin avg: 25.0%" in text
+    assert "Gross margin trend (latest-oldest): +9.1 pp" in text
+    row = text.splitlines()[-len(metrics)]  # newest period
+    assert "| 36.61 | 20.0% | 49.1% |" in row and "| 15.0% |" in row
+    assert "| 0.50 |" in row  # D/E stays a multiple
+
+
+def test_default_and_blind_rendering_are_unchanged_by_percent():
+    snap = build_snapshot("TEST", "2025-08-01", MockDataClient(metrics=_history()))
+    assert "%" not in snap.render()  # decimals, exactly as before: cached prompts still hit
+    assert snap.render(blind=True) == snap.render(blind=True, percent=True)

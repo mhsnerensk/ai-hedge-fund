@@ -24,7 +24,7 @@ langchain-deepseek = "^0.1.2"
 langchain-google-genai = "^2.0.11"
 langchain-xai = "^0.2.5"
 pandas = "^2.1.0"
-numpy = "^1.24.0"
+numpy = ">=1.24,<3"  # numpy 2 is needed for Python 3.13 wheels; the suite passes on both
 python-dotenv = "1.0.0"
 matplotlib = "^3.9.2"
 requests = "^2.32.0"
@@ -35,9 +35,12 @@ pyyaml = "^6.0.3"
 textual = "^8.2.8"
 # Pay Financial Datasets per call with x402 instead of an API key: `pip install aihf[x402]`.
 x402 = {version = "^2.26", extras = ["evm", "requests"], optional = true}
+# Free, keyless Yahoo Finance data for `aihf analyze`: `pip install aihf[yfinance]`.
+yfinance = {version = ">=0.2.50", optional = true}
 
 [tool.poetry.extras]
 x402 = ["x402"]
+yfinance = ["yfinance"]
 
 [tool.poetry.scripts]
 aihf = "hedge_fund.run:main"

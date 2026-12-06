@@ -42,6 +42,12 @@ logger = logging.getLogger(__name__)
 # What the model must return; folded into Signal.value below.
 _SIGNAL_TO_SIGN = {"bullish": 1.0, "neutral": 0.0, "bearish": -1.0}
 
+# Languages a reader can ask the reasoning in (`aihf analyze --lang`). Only the
+# free-text reasoning changes: the JSON keys and the signal word stay English,
+# so parsing is identical. English adds nothing, so English prompts — and their
+# cache entries — are exactly what they were before languages existed.
+REASONING_LANGUAGES = {"en": None, "tr": "Turkish"}
+
 
 class LLMAgent(AlphaModel):
     """Base for persona agents. Subclasses define `name` and `get_system_prompt`."""
@@ -52,7 +58,15 @@ class LLMAgent(AlphaModel):
         cache: PromptCache | None = None,
         blind: bool = False,
         breakpoints: MEBreakpoints | None = None,
+        language: str = "en",
+        percent_ratios: bool = False,
     ) -> None:
+        # Live analysis shows ratios as percentages (FundamentalsSnapshot.render);
+        # off by default so backtest and cached prompts stay byte-identical.
+        self._percent_ratios = percent_ratios
+        if language not in REASONING_LANGUAGES:
+            raise ValueError(f"unsupported reasoning language {language!r}; available: {', '.join(REASONING_LANGUAGES)}")
+        self._language = REASONING_LANGUAGES[language]
         self._llm = llm if llm is not None else make_llm()
         self._cache = cache if cache is not None else PromptCache()
         # Blind prompts withhold the ticker, industry, calendar dates and
@@ -76,6 +90,12 @@ class LLMAgent(AlphaModel):
         # Any other data-layer exception (e.g. FDClientError) propagates.
 
         system = self.get_system_prompt()
+        if self._language:
+            system = (
+                f"{system}\n\nWrite the value of \"reasoning\" in {self._language}, in your own voice, "
+                "keeping figures and ticker symbols as they are. Keep the JSON keys and the "
+                "\"signal\" value (bullish / neutral / bearish) in English."
+            )
         user = self.build_user_prompt(snapshot)
         if is_intraday(date):
             # A bar, not a close: add the day so far. Bucketed, so a quiet
@@ -149,7 +169,7 @@ class LLMAgent(AlphaModel):
 
     def build_user_prompt(self, snapshot: FundamentalsSnapshot) -> str:
         """Default user prompt: the rendered snapshot. Override to enrich."""
-        return snapshot.render(blind=self._blind)
+        return snapshot.render(blind=self._blind, percent=self._percent_ratios)
 
     # ------------------------------------------------------------------
     # Private helpers
